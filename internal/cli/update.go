@@ -24,11 +24,12 @@ func updateChecker() *update.Checker {
 
 // Run executes the update check.
 func (c *UpdateCheckCmd) Run(globals *Globals) error {
-	info, err := updateChecker().Check(c.Force)
+	checker := updateChecker()
+	info, err := checker.Check(c.Force)
 	if err != nil {
 		return err
 	}
-	return update.DisplayUpdate(info, version.BinaryName, globals.Format)
+	return update.DisplayUpdate(info, version.BinaryName, globals.Format, checker.Config.InstallCommand)
 }
 
 // AutoUpdateCheck starts the shared non-blocking update check.
