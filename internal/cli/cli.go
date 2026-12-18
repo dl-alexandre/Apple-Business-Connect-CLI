@@ -8,22 +8,23 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mattn/go-isatty"
-	"golang.org/x/text/cases"
-	"golang.org/x/text/language"
-
+	"github.com/alecthomas/kong"
 	"github.com/dl-alexandre/abc/internal/api"
 	"github.com/dl-alexandre/abc/internal/auth"
 	"github.com/dl-alexandre/abc/internal/blast"
 	"github.com/dl-alexandre/abc/internal/cache"
 	"github.com/dl-alexandre/abc/internal/config"
 	"github.com/dl-alexandre/abc/internal/dns"
+	fleetcmd "github.com/dl-alexandre/abc/internal/fleetcmd"
 	"github.com/dl-alexandre/abc/internal/output"
 	"github.com/dl-alexandre/abc/internal/queue"
 	"github.com/dl-alexandre/abc/internal/showcase"
 	"github.com/dl-alexandre/abc/internal/svg"
 	"github.com/dl-alexandre/abc/internal/sync"
 	"github.com/dl-alexandre/abc/internal/validate"
+	"github.com/mattn/go-isatty"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 // CLI is the main command-line interface structure using Kong
@@ -53,7 +54,7 @@ type CLI struct {
 // Globals contains global flags available to all commands
 type Globals struct {
 	ConfigFile string `help:"Config file path" short:"c" env:"ABC_CONFIG"`
-	APIURL     string `help:"API base URL" env:"ABC_API_URL"`
+	APIURL     string `name:"api-url" aliases:"apiurl" help:"API base URL" env:"ABC_API_URL"`
 	Timeout    int    `help:"Request timeout in seconds" default:"30" env:"ABC_TIMEOUT"`
 	NoCache    bool   `help:"Disable caching" env:"ABC_NO_CACHE"`
 	CacheDir   string `help:"Cache directory" env:"ABC_CACHE_DIR"`
@@ -384,6 +385,7 @@ type LocationsCreateCmd struct {
 	Country      string `help:"Country code" required:""`
 	Phone        string `help:"Phone number"`
 	Category     string `help:"Primary category"`
+	DryRun       bool   `help:"Show the request without creating the location"`
 	OutputFormat string `help:"Output format (overrides global)" `
 }
 
@@ -408,6 +410,9 @@ func (c *LocationsCreateCmd) Run(globals *Globals) error {
 	if c.Category != "" {
 		location.Categories = []string{c.Category}
 	}
+	if c.DryRun {
+		return printLocationMutationPreview(format, "create", location)
+	}
 
 	ctx := context.Background()
 	created, err := globals.Client.CreateLocation(ctx, location)
@@ -424,6 +429,7 @@ type LocationsUpdateCmd struct {
 	ID           string `arg:"" help:"Location ID"`
 	Name         string `help:"New location name"`
 	Phone        string `help:"New phone number"`
+	DryRun       bool   `help:"Show the request without updating the location"`
 	OutputFormat string `help:"Output format (overrides global)" `
 }
 
@@ -440,6 +446,12 @@ func (c *LocationsUpdateCmd) Run(globals *Globals) error {
 	if c.Phone != "" {
 		location.PhoneNumber = c.Phone
 	}
+	if c.Name == "" && c.Phone == "" {
+		return fmt.Errorf("at least one field must be provided for update")
+	}
+	if c.DryRun {
+		return printLocationMutationPreview(format, "update "+c.ID, location)
+	}
 
 	ctx := context.Background()
 	updated, err := globals.Client.UpdateLocation(ctx, c.ID, location)
@@ -454,10 +466,14 @@ func (c *LocationsUpdateCmd) Run(globals *Globals) error {
 // LocationsDeleteCmd deletes a location
 type LocationsDeleteCmd struct {
 	ID      string `arg:"" help:"Location ID"`
-	Confirm bool   `help:"Skip confirmation prompt"`
+	Confirm bool   `aliases:"yes" help:"Skip confirmation prompt"`
+	DryRun  bool   `help:"Show the request without deleting the location"`
 }
 
 func (c *LocationsDeleteCmd) Run(globals *Globals) error {
+	if c.DryRun {
+		return printLocationMutationPreview(globals.Format, "delete", map[string]string{"id": c.ID})
+	}
 	if !c.Confirm {
 		fmt.Fprintf(os.Stderr, "Are you sure you want to delete location %s? Use --confirm to skip this prompt.\n", c.ID)
 		return fmt.Errorf("deletion not confirmed")
@@ -472,11 +488,24 @@ func (c *LocationsDeleteCmd) Run(globals *Globals) error {
 	return nil
 }
 
+func printLocationMutationPreview(format, action string, payload any) error {
+	if format == "json" {
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"dry_run": true,
+			"action":  action,
+			"payload": payload,
+		})
+	}
+	fmt.Printf("Dry run: would %s location\nRequest preview: %+v\n", action, payload)
+	return nil
+}
+
 // LocationsSyncCmd syncs locations from a file
 type LocationsSyncCmd struct {
 	File             string `arg:"" help:"Path to CSV or JSON file"`
 	DryRun           bool   `help:"Show changes without applying them"`
-	Confirm          bool   `help:"Skip confirmation prompt"`
+	Prune            bool   `help:"Propose deleting remote locations missing from the input file"`
+	Confirm          bool   `aliases:"yes" help:"Skip confirmation prompt"`
 	Workers          int    `help:"Number of concurrent workers (default: 5)" default:"5"`
 	RateMs           int    `help:"Rate limit in milliseconds between requests (default: 100)" default:"100"`
 	MaxCreates       int    `help:"Maximum number of locations to create (0 = unlimited)" default:"0"`
@@ -485,9 +514,47 @@ type LocationsSyncCmd struct {
 	MaxCreatePercent string `help:"Max creates as percentage (e.g., '25%' )"`
 	MaxUpdatePercent string `help:"Max updates as percentage (e.g., '50%' )"`
 	MaxDeletePercent string `help:"Max deletes as percentage (e.g., '10%' )"`
+	OutputFormat     string `help:"Output format (overrides global)"`
+}
+
+type locationsSyncReport struct {
+	Preview   *sync.SyncResult        `json:"preview"`
+	DryRun    bool                    `json:"dry_run"`
+	Execution *locationsSyncExecution `json:"execution,omitempty"`
+	Error     string                  `json:"error,omitempty"`
+}
+
+type locationsSyncExecution struct {
+	Applied int                 `json:"applied"`
+	Failed  int                 `json:"failed"`
+	Results []locationsSyncItem `json:"results"`
+}
+
+type locationsSyncItem struct {
+	Type      sync.ChangeType `json:"type"`
+	PartnerID string          `json:"partner_id,omitempty"`
+	Name      string          `json:"name,omitempty"`
+	Error     string          `json:"error,omitempty"`
 }
 
 func (c *LocationsSyncCmd) Run(globals *Globals) error {
+	format := c.OutputFormat
+	if format == "" {
+		format = globals.Format
+	}
+	if format != "table" && format != "json" && format != "markdown" {
+		return fmt.Errorf("unsupported output format: %s", format)
+	}
+	if c.Workers < 1 {
+		return fmt.Errorf("workers must be at least 1")
+	}
+	if c.RateMs < 0 {
+		return fmt.Errorf("rate-ms cannot be negative")
+	}
+	if c.Prune && strings.TrimSpace(c.File) == "" {
+		return fmt.Errorf("--prune requires a non-empty input file")
+	}
+
 	// Parse the file
 	parser, err := sync.NewParser(c.File)
 	if err != nil {
@@ -498,38 +565,61 @@ func (c *LocationsSyncCmd) Run(globals *Globals) error {
 	if err != nil {
 		return err
 	}
-
-	fmt.Printf("Found %d location(s) in file\n", len(records))
+	if c.Prune && len(records) == 0 {
+		return fmt.Errorf("--prune is blocked for an empty location file")
+	}
+	if format != "json" {
+		fmt.Printf("Found %d location(s) in file\n", len(records))
+	}
 
 	// Pre-flight validation
-	if err := runPreflightValidation(records); err != nil {
+	if err := runPreflightValidation(records, format); err != nil {
 		return err
 	}
 
-	// Fetch existing locations from API
 	ctx := context.Background()
-	resp, err := globals.Client.ListLocations(ctx, "", 100, "")
+	remoteLocations, err := sync.FetchAllLocations(ctx, globals.Client, "", 100)
 	if err != nil {
+		if format == "json" {
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"error": fmt.Sprintf("failed to fetch existing locations: %v", err)})
+		}
 		return fmt.Errorf("failed to fetch existing locations: %w", err)
 	}
-
-	fmt.Printf("Found %d existing location(s) in Apple Business Connect\n", len(resp.Locations))
+	if format != "json" {
+		fmt.Printf("Found %d existing location(s) in Apple Business Connect\n", len(remoteLocations))
+	}
 
 	// Perform diff
-	diffEngine := sync.NewDiffEngine(records, resp.Locations)
-	result := diffEngine.Compare()
+	diffEngine := sync.NewDiffEngine(records, remoteLocations)
+	result := diffEngine.CompareWithPrune(c.Prune)
 
-	// Print changes
-	result.PrintChanges()
+	if result.HasErrors() {
+		if format == "json" {
+			_ = json.NewEncoder(os.Stdout).Encode(locationsSyncReport{Preview: result, DryRun: c.DryRun, Error: "reconciliation is ambiguous; resolve the reported identity errors first"})
+		} else {
+			_ = result.WriteChanges(os.Stdout, format)
+		}
+		return fmt.Errorf("reconciliation found %d error(s)", len(result.Errors))
+	}
 
-	// If dry-run, stop here
 	if c.DryRun {
-		fmt.Println("\n(Dry-run mode: no changes were made)")
+		if err := result.WriteChanges(os.Stdout, format); err != nil {
+			return err
+		}
+		if format != "json" {
+			fmt.Println("\n(Dry-run mode: no changes were made)")
+		}
 		return nil
 	}
 
 	// Check if there are any changes to apply
-	if result.ToCreate == 0 && result.ToUpdate == 0 {
+	if result.ToCreate == 0 && result.ToUpdate == 0 && result.ToDelete == 0 {
+		if format == "json" {
+			return json.NewEncoder(os.Stdout).Encode(locationsSyncReport{Preview: result})
+		}
+		if err := result.WriteChanges(os.Stdout, format); err != nil {
+			return err
+		}
 		fmt.Println("\nNo changes to apply.")
 		return nil
 	}
@@ -541,7 +631,7 @@ func (c *LocationsSyncCmd) Run(globals *Globals) error {
 		ToDelete:    result.ToDelete,
 		NoChange:    result.NoChange,
 		TotalLocal:  len(records),
-		TotalRemote: len(resp.Locations),
+		TotalRemote: len(remoteLocations),
 	}
 
 	protection, err := c.buildProtection()
@@ -551,48 +641,89 @@ func (c *LocationsSyncCmd) Run(globals *Globals) error {
 
 	blastResult := protection.Check(limits)
 	if blastResult.Blocked {
-		fmt.Printf("\n🛡️  Blast radius protection triggered!\n")
-		fmt.Printf("   Reason: %s\n", blastResult.Reason)
-		fmt.Printf("\n   Current limits: %s\n", protection.FormatLimits())
-		fmt.Printf("\n   To override, run with --max-creates/updates/deletes flags\n")
+		if format == "json" {
+			_ = json.NewEncoder(os.Stdout).Encode(locationsSyncReport{Preview: result, Error: blastResult.Reason})
+		} else {
+			_ = result.WriteChanges(os.Stdout, format)
+			fmt.Printf("\n🛡️  Blast radius protection triggered!\n   Reason: %s\n\n   Current limits: %s\n", blastResult.Reason, protection.FormatLimits())
+		}
 		return fmt.Errorf("blast radius protection blocked sync")
 	}
 
-	// Confirm before applying
+	if format == "json" && !c.Confirm {
+		_ = json.NewEncoder(os.Stdout).Encode(locationsSyncReport{Preview: result, Error: "machine-readable apply requires --confirm; use --dry-run to preview"})
+		return fmt.Errorf("machine-readable apply requires --confirm; use --dry-run to preview")
+	}
+	if format != "json" {
+		if err := result.WriteChanges(os.Stdout, format); err != nil {
+			return err
+		}
+	}
 	if !c.Confirm && !confirmPrompt("\nApply these changes? [y/N]: ") {
 		fmt.Println("Sync canceled")
 		return nil
 	}
 
-	// Filter to only CREATE and UPDATE changes
 	changesToApply := filterApplicableChanges(result.Changes)
 
-	return c.applyChanges(ctx, globals, changesToApply)
+	return c.applyChanges(ctx, globals, changesToApply, result, format)
 }
 
 // applyChanges executes the sync changes and reports the results
-func (c *LocationsSyncCmd) applyChanges(ctx context.Context, globals *Globals, changesToApply []sync.LocationChange) error {
+func (c *LocationsSyncCmd) applyChanges(ctx context.Context, globals *Globals, changesToApply []sync.LocationChange, preview *sync.SyncResult, format string) error {
 	// Apply changes with rate limiting and concurrency control
 	opts := sync.SyncOptions{
 		Workers:     c.Workers,
 		RateLimitMs: c.RateMs,
 	}
 
-	fmt.Printf("\nApplying %d changes with %d workers (rate limit: %dms)...\n",
-		len(changesToApply), opts.Workers, opts.RateLimitMs)
+	if format != "json" {
+		fmt.Printf("\nApplying %d changes with %d workers (rate limit: %dms)...\n",
+			len(changesToApply), opts.Workers, opts.RateLimitMs)
+	}
 
 	execResult, err := sync.ExecuteSync(ctx, globals.Client, changesToApply, opts, false)
 	if err != nil {
+		if format == "json" {
+			_ = json.NewEncoder(os.Stdout).Encode(locationsSyncReport{Preview: preview, Error: err.Error()})
+		}
 		return fmt.Errorf("sync execution failed: %w", err)
 	}
 
-	// Print results
+	if format == "json" {
+		report := locationsSyncReport{
+			Preview: preview,
+			Execution: &locationsSyncExecution{
+				Applied: execResult.Applied,
+				Failed:  execResult.Failed,
+				Results: make([]locationsSyncItem, 0, len(execResult.Results)),
+			},
+		}
+		for _, res := range execResult.Results {
+			item := locationsSyncItem{Type: res.Change.Type, PartnerID: res.Change.PartnerID, Name: sync.ChangeName(res.Change)}
+			if res.Error != nil {
+				item.Error = res.Error.Error()
+			}
+			report.Execution.Results = append(report.Execution.Results, item)
+		}
+		if execResult.Failed > 0 {
+			report.Error = fmt.Sprintf("sync completed with %d error(s)", execResult.Failed)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
+			return err
+		}
+		if execResult.Failed > 0 {
+			return fmt.Errorf("sync completed with %d error(s)", execResult.Failed)
+		}
+		return nil
+	}
+
 	for _, res := range execResult.Results {
 		if res.Error != nil {
 			fmt.Fprintf(os.Stderr, "Failed %s %s: %v\n",
-				res.Change.Type, res.Change.LocalLocation.Name, res.Error)
+				res.Change.Type, sync.ChangeName(res.Change), res.Error)
 		} else {
-			fmt.Printf("%s: %s\n", res.Change.Type, res.Change.LocalLocation.Name)
+			fmt.Printf("%s: %s\n", res.Change.Type, sync.ChangeName(res.Change))
 		}
 	}
 
@@ -617,7 +748,7 @@ func confirmPrompt(prompt string) bool {
 func filterApplicableChanges(changes []sync.LocationChange) []sync.LocationChange {
 	var applicable []sync.LocationChange
 	for _, change := range changes {
-		if change.Type == sync.ChangeCreate || change.Type == sync.ChangeUpdate {
+		if change.Type == sync.ChangeCreate || change.Type == sync.ChangeUpdate || change.Type == sync.ChangeDelete {
 			applicable = append(applicable, change)
 		}
 	}
@@ -625,8 +756,10 @@ func filterApplicableChanges(changes []sync.LocationChange) []sync.LocationChang
 }
 
 // runPreflightValidation validates all records before syncing
-func runPreflightValidation(records []sync.LocationRecord) error {
-	fmt.Println("\n🔍 Running pre-flight validation...")
+func runPreflightValidation(records []sync.LocationRecord, format string) error {
+	if format != "json" {
+		fmt.Println("\n🔍 Running pre-flight validation...")
+	}
 	validator := validate.NewValidator()
 	for i, record := range records {
 		identifier := record.PartnerID
@@ -637,7 +770,22 @@ func runPreflightValidation(records []sync.LocationRecord) error {
 	}
 
 	valResult := validator.GetResult(len(records))
-	valResult.PrintResults()
+	for _, err := range sync.ValidateHours(records) {
+		valResult.Errors = append(valResult.Errors, validate.ValidationError{
+			Field:   "hours",
+			Record:  "input",
+			Message: err.Error(),
+			Code:    "INVALID_HOURS",
+		})
+	}
+	valResult.Valid = len(valResult.Errors) == 0
+	if format == "json" {
+		if !valResult.Valid {
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"valid": false, "errors": valResult.Errors, "warnings": valResult.Warnings})
+		}
+	} else {
+		valResult.PrintResults()
+	}
 
 	if !valResult.Valid {
 		return fmt.Errorf("validation failed - fix %d error(s) before syncing", len(valResult.Errors))
@@ -806,7 +954,7 @@ func (c *ShowcasesUpdateCmd) Run(globals *Globals) error {
 type ShowcasesDeleteCmd struct {
 	LocationID string `arg:"" help:"Location ID"`
 	ShowcaseID string `arg:"" help:"Showcase ID"`
-	Confirm    bool   `help:"Skip confirmation prompt"`
+	Confirm    bool   `aliases:"yes" help:"Skip confirmation prompt"`
 }
 
 func (c *ShowcasesDeleteCmd) Run(globals *Globals) error {
@@ -829,7 +977,7 @@ type ShowcasesSyncCmd struct {
 	Template string `arg:"" help:"Path to showcases.yaml template file"`
 	Data     string `help:"Path to locations CSV/JSON for template variables"`
 	DryRun   bool   `help:"Show changes without applying them"`
-	Confirm  bool   `help:"Skip confirmation prompt"`
+	Confirm  bool   `aliases:"yes" help:"Skip confirmation prompt"`
 }
 
 func (c *ShowcasesSyncCmd) Run(globals *Globals) error {
@@ -1131,6 +1279,10 @@ func generateASCIIHeatmap(loc *api.Location, insights []api.Insight, days int) e
 }
 
 func generateHTMLHeatmap(loc *api.Location, insights []api.Insight, output string, days int) error {
+	if loc.GeoPoint == nil {
+		return fmt.Errorf("location has no coordinates; HTML heatmap cannot be centered")
+	}
+
 	// Find max value for scaling
 	maxValue := int64(1)
 	for _, insight := range insights {
@@ -1951,10 +2103,10 @@ func (c *AuditCmd) auditLocation(ctx context.Context, globals *Globals, loc api.
 	locationIssues += c.auditShowcases(ctx, globals, loc)
 
 	// Check 4: Opening hours completeness
-	hoursConfigured := len(loc.Hours.Monday) > 0 || len(loc.Hours.Tuesday) > 0 ||
+	hoursConfigured := loc.Hours != nil && (len(loc.Hours.Monday) > 0 || len(loc.Hours.Tuesday) > 0 ||
 		len(loc.Hours.Wednesday) > 0 || len(loc.Hours.Thursday) > 0 ||
 		len(loc.Hours.Friday) > 0 || len(loc.Hours.Saturday) > 0 ||
-		len(loc.Hours.Sunday) > 0
+		len(loc.Hours.Sunday) > 0)
 	if !hoursConfigured {
 		fmt.Printf("  ⚠️  Opening hours: Not configured\n")
 		locationIssues++
@@ -2264,23 +2416,6 @@ type CompletionCmd struct {
 	Shell string `arg:"" help:"Shell: bash, zsh, fish, powershell" enum:"bash,zsh,fish,powershell"`
 }
 
-func (c *CompletionCmd) Run() error {
-	switch c.Shell {
-	case "bash":
-		fmt.Println("# Bash completion for abc")
-		fmt.Println("# Save to: /etc/bash_completion.d/abc or ~/.bash_completion")
-		fmt.Println("# Then run: source ~/.bash_completion")
-	case "zsh":
-		fmt.Println("# Zsh completion for abc")
-		fmt.Println("# Save to: ~/.zsh/completions/_abc")
-		fmt.Println("# Then run: compinit")
-	case "fish":
-		fmt.Println("# Fish completion for abc")
-		fmt.Println("# Save to: ~/.config/fish/completions/abc.fish")
-	case "powershell":
-		fmt.Println("# PowerShell completion for abc")
-		fmt.Println("# Run: abc completion powershell | Out-String | Invoke-Expression")
-	}
-
-	return nil
+func (c *CompletionCmd) Run(ctx *kong.Context) error {
+	return fleetcmd.Complete(ctx, c.Shell)
 }

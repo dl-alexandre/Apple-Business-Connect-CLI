@@ -36,3 +36,19 @@ func TestKongAuthLoginParsesCredentialFlags(t *testing.T) {
 		t.Fatalf("unexpected auth flags: %+v", app.Auth.Login)
 	}
 }
+
+func TestKongLocationsSyncParsesReconciliationFlags(t *testing.T) {
+	var app CLI
+	parser, err := kong.New(&app, kong.Writers(io.Discard, io.Discard))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = parser.Parse([]string{"locations", "sync", "locations.csv", "--dry-run", "--prune", "--workers", "2", "--rate-ms", "250", "--output-format", "json"})
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	command := app.Locations.Sync
+	if !command.DryRun || !command.Prune || command.Workers != 2 || command.RateMs != 250 || command.OutputFormat != "json" {
+		t.Fatalf("unexpected sync flags: %+v", command)
+	}
+}

@@ -203,7 +203,7 @@ func (p *Printer) printLocationTable(location *api.Location) error {
 
 	tbl.AddRow("Address", formatAddress(location.PrimaryAddress))
 
-	if location.GeoPoint.Latitude != 0 || location.GeoPoint.Longitude != 0 {
+	if location.GeoPoint != nil && (location.GeoPoint.Latitude != 0 || location.GeoPoint.Longitude != 0) {
 		tbl.AddRow("Coordinates", fmt.Sprintf("%.6f, %.6f", location.GeoPoint.Latitude, location.GeoPoint.Longitude))
 	}
 
@@ -238,7 +238,7 @@ func (p *Printer) printLocationMarkdown(location *api.Location) error {
 	fmt.Println("**Address:**")
 	fmt.Printf("```\n%s\n```\n\n", formatAddressFull(location.PrimaryAddress))
 
-	if location.GeoPoint.Latitude != 0 || location.GeoPoint.Longitude != 0 {
+	if location.GeoPoint != nil && (location.GeoPoint.Latitude != 0 || location.GeoPoint.Longitude != 0) {
 		fmt.Printf("**Coordinates:** %.6f, %.6f\n\n", location.GeoPoint.Latitude, location.GeoPoint.Longitude)
 	}
 

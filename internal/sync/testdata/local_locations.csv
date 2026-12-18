@@ -1,0 +1,3 @@
+partner_id,name,street,city,region,postal_code,country,phone,category,latitude,longitude,hours_monday
+SF001,San Francisco Flagship,123 Market Street,San Francisco,CA,94105,US,+1-415-555-0100,RETAIL,37.7936,-122.3965,09:00-17:00
+NY001,New York Store,789 Broadway,New York,NY,10003,US,+1-212-555-0300,RETAIL,,,

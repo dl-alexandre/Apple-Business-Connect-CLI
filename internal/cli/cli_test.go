@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"bytes"
+	"strings"
 	"testing"
+
+	"github.com/alecthomas/kong"
 )
 
 func TestGlobals_AfterApply(t *testing.T) {
@@ -138,15 +142,53 @@ func TestInsightsGetCmd_Validation(t *testing.T) {
 	}
 }
 
-func TestCompletionCmd_Shells(t *testing.T) {
-	validShells := []string{"bash", "zsh", "fish", "powershell"}
+func TestBashCompletionRegistersCommands(t *testing.T) {
+	var output bytes.Buffer
+	parser, err := kong.New(&CLI{}, kong.Name("abc"), kong.Writers(&output, &output), kong.Vars{"version": "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := parser.Parse([]string{"completion", "bash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "complete -") || !strings.Contains(output.String(), "version") {
+		t.Fatalf("missing completion registration: %s", output.String())
+	}
+}
 
-	for _, shell := range validShells {
-		t.Run(shell, func(t *testing.T) {
-			cmd := &CompletionCmd{Shell: shell}
-			// Just ensure shell value is set
-			if cmd.Shell != shell {
-				t.Errorf("expected shell %s, got %s", shell, cmd.Shell)
+func TestLocationMutationsDryRunWithoutAPIClient(t *testing.T) {
+	globals := &Globals{Format: "table"}
+	tests := []struct {
+		name string
+		run  func() error
+	}{
+		{
+			name: "create",
+			run: func() error {
+				return (&LocationsCreateCmd{Name: "Preview Store", Street: "123 Main St", City: "Town", Region: "CA", PostalCode: "90000", Country: "US", DryRun: true}).Run(globals)
+			},
+		},
+		{
+			name: "update",
+			run: func() error {
+				return (&LocationsUpdateCmd{ID: "loc-1", Name: "Renamed Store", DryRun: true}).Run(globals)
+			},
+		},
+		{
+			name: "delete",
+			run: func() error {
+				return (&LocationsDeleteCmd{ID: "loc-1", DryRun: true}).Run(globals)
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if err := test.run(); err != nil {
+				t.Fatalf("dry-run unexpectedly tried to use the API: %v", err)
 			}
 		})
 	}

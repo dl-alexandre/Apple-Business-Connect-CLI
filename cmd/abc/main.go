@@ -5,9 +5,9 @@ import (
 	"os"
 
 	"github.com/alecthomas/kong"
-	cliver "github.com/dl-alexandre/cli-tools/version"
-
 	"github.com/dl-alexandre/abc/internal/cli"
+	fleetcmd "github.com/dl-alexandre/abc/internal/fleetcmd"
+	cliver "github.com/dl-alexandre/cli-tools/version"
 )
 
 var (
@@ -17,6 +17,12 @@ var (
 )
 
 func main() {
+	(fleetcmd.Config{
+		Name: "abc", Version: version, Repository: "dl-alexandre/Apple-Business-Connect-CLI",
+		Model:       func() any { return &cli.CLI{} },
+		Credentials: [][]string{{"ABC_API_CLIENT_ID", "ABC_API_CLIENT_SECRET"}},
+	}).Start()
+
 	// Set build-time variables
 	cli.Version = version
 	cli.GitCommit = gitCommit
@@ -27,7 +33,7 @@ func main() {
 	cliver.BinaryName = "abc"
 
 	var c cli.CLI
-	ctx := kong.Parse(&c,
+	ctx := fleetcmd.Parse(&c,
 		kong.Name("abc"),
 		kong.Description("CLI for Apple Business Connect API v3.0"),
 		kong.UsageOnError(),
@@ -48,7 +54,7 @@ func main() {
 	}
 
 	if err := ctx.Run(&c.Globals); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fleetcmd.Report(err, fleetcmd.MachineOutput(os.Args[1:], true))
 		os.Exit(1)
 	}
 }

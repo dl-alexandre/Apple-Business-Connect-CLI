@@ -138,24 +138,34 @@ abc locations sync <file> [flags]   # Sync locations from CSV/JSON
 
 #### Bulk Sync (CSV/JSON)
 
-Import or update multiple locations at once:
+Reconcile a CSV or JSON inventory against every page of the remote location list:
 
 ```bash
-# Preview changes without applying
+# Review an exact change plan without mutating the account
 abc locations sync locations.csv --dry-run
+abc locations sync locations.csv --dry-run --format json
 
-# Sync with confirmation
+# Apply creates and updates after an interactive confirmation
 abc locations sync locations.csv
 
-# Force sync without confirmation
+# Apply after an explicit confirmation flag
 abc locations sync locations.csv --confirm
+
+# Also propose deleting remote locations missing from the file.
+# Pruning is off by default and requires confirmation to apply.
+abc locations sync locations.csv --prune --dry-run
+abc locations sync locations.csv --prune --confirm
 
 # Adjust concurrency (default: 5 workers, 100ms rate limit)
 abc locations sync locations.csv --workers 3 --rate-ms 200
 ```
 
+`partner_id` is the stable identifier used to match rows across address changes and maps to Apple's `partnersLocationId`. If it is missing, reconciliation falls back to a normalized full address. Duplicate or ambiguous matches stop before writes. Empty optional fields (phone, category, coordinates, and hours) leave existing values untouched. Hours use `HH:MM-HH:MM` ranges; separate multiple ranges with semicolons.
+
+Use `--format json` (or `--output-format json`) for a structured preview and execution report. `--dry-run` stops after preview generation. Location `create`, `update`, and `delete` also accept `--dry-run` to print the intended request without calling the API.
+
 **Rate Limiting**: Apple Business Connect API has rate limits. The sync command includes built-in protection:
-- **Default**: 5 concurrent workers with 100ms between requests (max ~10 req/sec)
+- **Default**: 5 concurrent workers with at least 100ms between requests (max ~10 req/sec)
 - **Conservative**: Use `--workers 3 --rate-ms 200` for large batches (500+ locations)
 - **Aggressive**: Use `--workers 10 --rate-ms 50` for small batches (careful with rate limits)
 
