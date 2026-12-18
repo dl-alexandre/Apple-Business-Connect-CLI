@@ -1,0 +1,30 @@
+[
+  {
+    "id": "apple-sf",
+    "partnersLocationId": "SF001",
+    "locationName": {"default": "San Francisco Store"},
+    "primaryAddress": {
+      "streetAddress": "1 Old Market Street",
+      "locality": "San Francisco",
+      "region": "CA",
+      "postalCode": "94105",
+      "country": "US"
+    },
+    "phoneNumber": "+1-415-555-0100",
+    "categories": ["RETAIL"],
+    "geoPoint": {"latitude": 37.7936, "longitude": -122.3965},
+    "hours": {"monday": [{"start": "09:00", "end": "17:00"}]}
+  },
+  {
+    "id": "apple-old",
+    "partnersLocationId": "OLD001",
+    "locationName": {"default": "Old Branch"},
+    "primaryAddress": {
+      "streetAddress": "50 Old Road",
+      "locality": "Oakland",
+      "region": "CA",
+      "postalCode": "94612",
+      "country": "US"
+    }
+  }
+]

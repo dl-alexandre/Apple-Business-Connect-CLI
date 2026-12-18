@@ -1,6 +1,7 @@
 package cli
 
 import (
+	fleetcmd "github.com/dl-alexandre/abc/internal/fleetcmd"
 	"github.com/dl-alexandre/cli-tools/update"
 	"github.com/dl-alexandre/cli-tools/version"
 )
@@ -34,5 +35,9 @@ func (c *UpdateCheckCmd) Run(globals *Globals) error {
 
 // AutoUpdateCheck starts the shared non-blocking update check.
 func AutoUpdateCheck(_ interface{}) {
+	if !fleetcmd.AllowNotice() {
+		return
+	}
+
 	updateChecker().AutoCheck()
 }

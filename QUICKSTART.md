@@ -153,13 +153,14 @@ Found 48 existing location(s) in Apple Business Connect
 
 ### 5. Apply Changes Safely (1 minute)
 
-With blast radius protection:
+Review the complete change plan before applying it:
 
 ```bash
-abc locations sync locations.csv --max-deletes 0 --confirm
+abc locations sync locations.csv --dry-run --format json
+abc locations sync locations.csv --confirm
 ```
 
-This prevents accidental deletions and applies the changes.
+Remote-only locations are not deleted by default. Add `--prune` to preview or apply deletions; applying still requires interactive confirmation or `--confirm`. Keep a stable `partner_id` in the input so a store can still be matched when its address changes.
 
 ## Common Workflows
 
@@ -171,6 +172,9 @@ abc locations list --format json > current-locations.json
 
 # Edit the file, then sync with dry-run
 abc locations sync updated-locations.json --dry-run
+
+# Preview opt-in removal candidates as JSON
+abc locations sync updated-locations.json --prune --dry-run --format json
 
 # Apply with conservative rate limiting for large batches
 abc locations sync updated-locations.json --workers 3 --rate-ms 200 --confirm

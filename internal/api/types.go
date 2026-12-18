@@ -7,14 +7,15 @@ import (
 // Location represents a business location in Apple Business Connect
 type Location struct {
 	ID                 string          `json:"id"`
+	PartnersLocationID string          `json:"partnersLocationId,omitempty"`
 	CompanyID          string          `json:"companyId"`
 	Status             string          `json:"status"`
 	LocationName       LocalizedString `json:"locationName"`
 	LocationURL        string          `json:"locationUrl,omitempty"`
 	PrimaryAddress     Address         `json:"primaryAddress"`
-	GeoPoint           GeoPoint        `json:"geoPoint,omitempty"`
+	GeoPoint           *GeoPoint       `json:"geoPoint,omitempty"`
 	PhoneNumber        string          `json:"phoneNumber,omitempty"`
-	Hours              BusinessHours   `json:"hours,omitempty"`
+	Hours              *BusinessHours  `json:"hours,omitempty"`
 	Categories         []string        `json:"categories,omitempty"`
 	CoverPhotoID       string          `json:"coverPhotoId,omitempty"`
 	LogoID             string          `json:"logoId,omitempty"`
