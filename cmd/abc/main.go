@@ -6,7 +6,7 @@ import (
 
 	"github.com/alecthomas/kong"
 	"github.com/dl-alexandre/abc/internal/cli"
-	fleetcmd "github.com/dl-alexandre/abc/internal/fleetcmd"
+	fleetcmd "github.com/dl-alexandre/cli-tools/command"
 	cliver "github.com/dl-alexandre/cli-tools/version"
 )
 
